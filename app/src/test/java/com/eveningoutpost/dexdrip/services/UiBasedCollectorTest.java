@@ -4,6 +4,7 @@ import static com.google.common.truth.Truth.assertWithMessage;
 
 import com.eveningoutpost.dexdrip.BestGlucose;
 import com.eveningoutpost.dexdrip.RobolectricTestWithConfig;
+import com.eveningoutpost.dexdrip.xdrip;
 import com.eveningoutpost.dexdrip.models.BgReading;
 import com.eveningoutpost.dexdrip.models.JoH;
 import com.eveningoutpost.dexdrip.utilitymodels.Constants;
@@ -12,6 +13,7 @@ import com.eveningoutpost.dexdrip.utils.DexCollectionType;
 
 import org.junit.Before;
 import org.junit.Test;
+import org.robolectric.RuntimeEnvironment;
 
 import lombok.val;
 
@@ -393,6 +395,28 @@ public class UiBasedCollectorTest extends RobolectricTestWithConfig {
         assertWithMessage("first reading accepted").that(ui.handleNewValue(start, 130)).isTrue();
         assertWithMessage("same value 2 min later accepted")
                 .that(ui.handleNewValue(start + Constants.MINUTE_IN_MS * 2, 130)).isTrue();
+    }
+
+    // 1 minute source in companion mode: the displayed slope and arrow follow the ~5 minute change too
+    @Test
+    public void displaySlope_oneMinuteSource_slidingFiveMinutes() {
+        xdrip.setContextAlways(RuntimeEnvironment.application);
+        BgReading.deleteALL();
+        DexCollectionType.setDexCollectionType(DexCollectionType.UiBased);
+        val ui = new UiBasedCollector();
+        ui.lastPackage = "com.syai.tag";
+        val start = JoH.tsl() - Constants.MINUTE_IN_MS * 5;
+        val values = new int[]{100, 102, 104, 106, 107, 108}; // last minute +1, last 5 minutes +8
+        for (int i = 0; i < values.length; i++) {
+            assertWithMessage("reading " + i + " accepted")
+                    .that(ui.handleNewValue(start + Constants.MINUTE_IN_MS * i, values[i])).isTrue();
+        }
+        val dg = BestGlucose.getDisplayGlucose();
+        assertWithMessage("display glucose").that(dg).isNotNull();
+        assertWithMessage("slope per minute over 5 minutes")
+                .that(dg.slope * Constants.MINUTE_IN_MS).isWithin(0.01).of(1.6);
+        assertWithMessage("trend name from the 5 minute slope")
+                .that(dg.delta_name).isEqualTo(BgReading.slopeName(1.6));
     }
 
 }

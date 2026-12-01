@@ -200,7 +200,7 @@ public class BestGlucose {
 
         }
 
-        // with 1 minute data, show a sliding delta against the reading about 5 minutes earlier
+        // with 1 minute data, show a sliding delta and slope against the reading about 5 minutes earlier
         double delta_previous_estimate = previous_estimate;
         long delta_previous_timestamp = previous_timestamp;
         if (!dg.from_plugin && !is_follower && UiBasedCollector.isOneMinuteSourceActive()) {
@@ -257,7 +257,7 @@ public class BestGlucose {
             long time_delta = timestamp - previous_timestamp;
             if (time_delta < 0) Log.wtf(TAG, "Time delta is negative! : " + time_delta);
             //slope_arrow = lastBgReading.slopeArrow(); // internalize this for plugins
-            double slope = calculateSlope(estimate, timestamp, previous_estimate, previous_timestamp);
+            double slope = calculateSlope(estimate, timestamp, delta_previous_estimate, delta_previous_timestamp);
             dg.slope = slope;
             slope_arrow = BgReading.slopeToArrowSymbol(slope * 60000); // slope by minute
             slope_name = BgReading.slopeName(slope * 60000);
