@@ -1,11 +1,15 @@
 package com.eveningoutpost.dexdrip;
 
+import android.content.ComponentName;
 import android.content.Intent;
+import android.provider.Settings;
 
 import com.eveningoutpost.dexdrip.models.BgReading;
 import com.eveningoutpost.dexdrip.models.JoH;
 import com.eveningoutpost.dexdrip.models.Sensor;
+import com.eveningoutpost.dexdrip.services.UiBasedCollector;
 import com.eveningoutpost.dexdrip.utilitymodels.Constants;
+import com.eveningoutpost.dexdrip.utilitymodels.Inevitable;
 import com.eveningoutpost.dexdrip.utilitymodels.Intents;
 import com.eveningoutpost.dexdrip.utilitymodels.Pref;
 import com.eveningoutpost.dexdrip.utils.DexCollectionType;
@@ -130,6 +134,23 @@ public class NSEmulatorReceiverEntriesTest extends RobolectricTestWithConfig {
         assertThat(reading).isNotNull();
         assertThat(reading.calculated_value).isEqualTo(123d);
         assertThat(BgReading.latest(10, true)).hasSize(3);
+    }
+
+    /** In companion mode, a broadcast checks we are still connected to notifications, as nothing else may wake us. */
+    @Test
+    public void companionModeBroadcastChecksNotificationConnection() {
+        // :: Setup
+        DexCollectionType.setDexCollectionType(DexCollectionType.UiBased);
+        Settings.Secure.putString(xdrip.getAppContext().getContentResolver(), "enabled_notification_listeners",
+                new ComponentName(xdrip.getAppContext(), UiBasedCollector.class).flattenToString());
+
+        // :: Act
+        receiveEntry("{\"type\":\"sgv\",\"date\":" + ENTRY_TIME + ",\"sgv\":123}");
+
+        // :: Verify
+        Boolean scheduled = waitFor(() -> Inevitable.waiting("companion-reconnect") ? true : null);
+        Inevitable.kill("companion-reconnect");
+        assertThat(scheduled).isTrue();
     }
 
     // ===== Helpers ===================================================================================================

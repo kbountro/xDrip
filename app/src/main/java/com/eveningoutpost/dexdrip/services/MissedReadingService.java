@@ -105,6 +105,7 @@ public class MissedReadingService extends IntentService {
             NanoStatus.keepFollowerUpdated();
             LockScreenWallPaper.timerPoll();
             HealthConnectEntry.ping();
+            UiBasedCollector.immortality();
 
             // TODO functionalize the actual checking
             bg_missed_alerts = Pref.getBoolean("bg_missed_alerts", false);

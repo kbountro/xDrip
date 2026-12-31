@@ -14,6 +14,7 @@ import com.eveningoutpost.dexdrip.models.LibreOOPAlgorithm;
 import com.eveningoutpost.dexdrip.models.Sensor;
 import com.eveningoutpost.dexdrip.models.UserError;
 import com.eveningoutpost.dexdrip.models.UserError.Log;
+import com.eveningoutpost.dexdrip.services.UiBasedCollector;
 import com.eveningoutpost.dexdrip.utilitymodels.Intents;
 import com.eveningoutpost.dexdrip.utilitymodels.Pref;
 import com.eveningoutpost.dexdrip.utilitymodels.PumpStatus;
@@ -88,6 +89,10 @@ public class NSEmulatorReceiver extends BroadcastReceiver {
                                         // warn about problems running without a sensor record
                                         Home.toaststaticnext("Please use: Start Sensor from the menu for best results!");
                                     }
+                                }
+
+                                if (companionBackfill) {
+                                    UiBasedCollector.immortality(); // may be all that still wakes us if notifications stopped
                                 }
 
                                 if (bundle == null) break;

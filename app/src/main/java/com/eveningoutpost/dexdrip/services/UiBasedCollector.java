@@ -11,6 +11,7 @@ import android.app.Notification;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.IBinder;
 import android.provider.Settings;
@@ -34,6 +35,7 @@ import com.eveningoutpost.dexdrip.models.JoH;
 import com.eveningoutpost.dexdrip.models.Sensor;
 import com.eveningoutpost.dexdrip.models.UserError;
 import com.eveningoutpost.dexdrip.utilitymodels.Constants;
+import com.eveningoutpost.dexdrip.utilitymodels.Inevitable;
 import com.eveningoutpost.dexdrip.utilitymodels.PersistentStore;
 import com.eveningoutpost.dexdrip.utilitymodels.PumpStatus;
 import com.eveningoutpost.dexdrip.utilitymodels.Unitized;
@@ -76,6 +78,13 @@ public class UiBasedCollector extends NotificationListenerService {
     private static volatile boolean lastInsertOneMinute = false;
     // after a gap, a 1 minute source's notification can come back showing the value from before the gap
     private static final long ONE_MINUTE_STALE_AFTER_GAP_MS = Constants.MINUTE_IN_MS * 3;
+
+    private static final String RECONNECT_TASK = "companion-reconnect";
+    private static final String RECONNECT_TRIGGER = "com.eveningoutpost.dexdrip.NotificationReconnectTrigger"; // in manifest
+    private static final int RECONNECT_QUICK_ATTEMPTS = 3;
+    // whether the system has us connected right now, which having notification access does not guarantee
+    private static volatile boolean connected = false;
+    private static volatile int reconnectAttempts = 0;
 
     @VisibleForTesting
     String lastPackage;
@@ -273,6 +282,62 @@ public class UiBasedCollector extends NotificationListenerService {
     @Override
     public IBinder onBind(Intent intent) {
         return super.onBind(intent);
+    }
+
+    @Override
+    public void onListenerConnected() {
+        connected = true;
+        reconnectAttempts = 0;
+        UserError.Log.uel(TAG, "Connected to notifications");
+    }
+
+    @Override
+    public void onListenerDisconnected() {
+        connected = false;
+        UserError.Log.uel(TAG, "Disconnected from notifications");
+    }
+
+    // After our process is killed the system can leave us disconnected although we still have notification access.
+    // Nothing else notices, especially when Inter-app broadcasts keep some readings coming, so this is called regularly
+    public static void immortality() {
+        if (needsReconnect() && !Inevitable.waiting(RECONNECT_TASK)) {
+            // if we have only just started the system may be about to connect us anyway
+            Inevitable.task(RECONNECT_TASK, Constants.SECOND_IN_MS * 10, UiBasedCollector::reconnect);
+        }
+    }
+
+    private static boolean needsReconnect() {
+        return !connected && getDexCollectionType() == UiBased && isNotificationServiceEnabled();
+    }
+
+    static void reconnect() {
+        // every few minutes at first, then only hourly after we have warned that it isn't working
+        if (needsReconnect() && JoH.ratelimit(RECONNECT_TASK, reconnectAttempts <= RECONNECT_QUICK_ATTEMPTS ? 240 : 3600)) {
+            reconnectAttempts++;
+            if (reconnectAttempts <= RECONNECT_QUICK_ATTEMPTS) {
+                UserError.Log.e(TAG, "Not connected to notifications, asking the system to reconnect us. Attempt: " + reconnectAttempts);
+            } else {
+                UserError.Log.wtf(TAG, "Still not connected to notifications. Please turn notification access for xDrip off and on again in the Android settings");
+            }
+            triggerListenerCheck();
+        }
+    }
+
+    // The system looks for listeners it should connect whenever a component of their package is enabled or disabled, so
+    // we do that to one which is never used. Doing it to this service would lose our notification access on Android 15+
+    // and requestRebind() does nothing here as it only reverses requestUnbind()
+    private static void triggerListenerCheck() {
+        try {
+            val context = xdrip.getAppContext();
+            val packageManager = context.getPackageManager();
+            val trigger = new ComponentName(context, RECONNECT_TRIGGER);
+            val enabled = packageManager.getComponentEnabledSetting(trigger) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED;
+            packageManager.setComponentEnabledSetting(trigger,
+                    enabled ? PackageManager.COMPONENT_ENABLED_STATE_DEFAULT : PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                    PackageManager.DONT_KILL_APP);
+        } catch (Exception e) {
+            UserError.Log.e(TAG, "Exception asking the system to reconnect us: " + e);
+        }
     }
 
     private void processNotification(final Notification notification) {

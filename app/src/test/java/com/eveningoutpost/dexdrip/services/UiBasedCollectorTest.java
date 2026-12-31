@@ -2,12 +2,17 @@ package com.eveningoutpost.dexdrip.services;
 
 import static com.google.common.truth.Truth.assertWithMessage;
 
+import android.content.ComponentName;
+import android.content.pm.PackageManager;
+import android.provider.Settings;
+
 import com.eveningoutpost.dexdrip.BestGlucose;
 import com.eveningoutpost.dexdrip.RobolectricTestWithConfig;
 import com.eveningoutpost.dexdrip.xdrip;
 import com.eveningoutpost.dexdrip.models.BgReading;
 import com.eveningoutpost.dexdrip.models.JoH;
 import com.eveningoutpost.dexdrip.utilitymodels.Constants;
+import com.eveningoutpost.dexdrip.utilitymodels.Inevitable;
 import com.eveningoutpost.dexdrip.utilitymodels.PersistentStore;
 import com.eveningoutpost.dexdrip.utils.DexCollectionType;
 
@@ -26,6 +31,10 @@ public class UiBasedCollectorTest extends RobolectricTestWithConfig {
         PersistentStore.setLong("UI_BASED_STORE_LAST_VALUE", 0);
         PersistentStore.setLong("UI_BASED_STORE_LAST_REPEAT", 0);
         PersistentStore.setLong("UI_BASED_STORE_LAST_TIME", 0);
+        val ui = new UiBasedCollector();
+        ui.onListenerConnected(); // resets the reconnect attempts
+        ui.onListenerDisconnected();
+        JoH.clearRatelimit("companion-reconnect");
     }
 
     @Test
@@ -417,6 +426,96 @@ public class UiBasedCollectorTest extends RobolectricTestWithConfig {
                 .that(dg.slope * Constants.MINUTE_IN_MS).isWithin(0.01).of(1.6);
         assertWithMessage("trend name from the 5 minute slope")
                 .that(dg.delta_name).isEqualTo(BgReading.slopeName(1.6));
+    }
+
+    // ===== Reconnecting to notifications =====
+
+    private static final String RECONNECT_TRIGGER = "com.eveningoutpost.dexdrip.NotificationReconnectTrigger";
+
+    private static void setNotificationAccess(final boolean granted) {
+        val context = xdrip.getAppContext();
+        Settings.Secure.putString(context.getContentResolver(), "enabled_notification_listeners",
+                granted ? new ComponentName(context, UiBasedCollector.class).flattenToString() : "");
+    }
+
+    private static int enabledSetting(final String className) {
+        val context = xdrip.getAppContext();
+        return context.getPackageManager().getComponentEnabledSetting(new ComponentName(context, className));
+    }
+
+    // the trigger has to be in the manifest or the system rejects changing it, and must never be usable from outside
+    @Test
+    public void reconnectTrigger_isInManifest() throws Exception {
+        val context = xdrip.getAppContext();
+        val info = context.getPackageManager().getActivityInfo(new ComponentName(context, RECONNECT_TRIGGER),
+                PackageManager.MATCH_DISABLED_COMPONENTS);
+        assertWithMessage("disabled by default").that(info.enabled).isFalse();
+        assertWithMessage("not exported").that(info.exported).isFalse();
+    }
+
+    // with access but not connected, each attempt changes the trigger and never the listener itself
+    @Test
+    public void reconnect_whenDisconnected_changesTriggerOnly() {
+        DexCollectionType.setDexCollectionType(DexCollectionType.UiBased);
+        setNotificationAccess(true);
+
+        UiBasedCollector.reconnect();
+        assertWithMessage("first attempt").that(enabledSetting(RECONNECT_TRIGGER))
+                .isEqualTo(PackageManager.COMPONENT_ENABLED_STATE_ENABLED);
+
+        UiBasedCollector.reconnect();
+        assertWithMessage("second attempt straight away is rate limited").that(enabledSetting(RECONNECT_TRIGGER))
+                .isEqualTo(PackageManager.COMPONENT_ENABLED_STATE_ENABLED);
+
+        JoH.clearRatelimit("companion-reconnect");
+        UiBasedCollector.reconnect();
+        assertWithMessage("second attempt later").that(enabledSetting(RECONNECT_TRIGGER))
+                .isEqualTo(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT);
+
+        assertWithMessage("listener untouched").that(enabledSetting(UiBasedCollector.class.getName()))
+                .isEqualTo(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT);
+    }
+
+    // nothing is done while connected, without notification access or when the companion app is not the data source
+    @Test
+    public void reconnect_whenNotNeeded_doesNothing() {
+        val ui = new UiBasedCollector();
+
+        DexCollectionType.setDexCollectionType(DexCollectionType.UiBased);
+        setNotificationAccess(true);
+        ui.onListenerConnected();
+        UiBasedCollector.reconnect();
+        UiBasedCollector.immortality();
+        assertWithMessage("connected").that(enabledSetting(RECONNECT_TRIGGER))
+                .isEqualTo(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT);
+
+        ui.onListenerDisconnected();
+        setNotificationAccess(false);
+        UiBasedCollector.reconnect();
+        UiBasedCollector.immortality();
+        assertWithMessage("no access").that(enabledSetting(RECONNECT_TRIGGER))
+                .isEqualTo(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT);
+
+        setNotificationAccess(true);
+        DexCollectionType.setDexCollectionType(DexCollectionType.NSEmulator);
+        UiBasedCollector.reconnect();
+        UiBasedCollector.immortality();
+        assertWithMessage("other data source").that(enabledSetting(RECONNECT_TRIGGER))
+                .isEqualTo(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT);
+
+        assertWithMessage("no check scheduled").that(Inevitable.waiting("companion-reconnect")).isFalse();
+    }
+
+    // the regular check only schedules an attempt, to let the system connect us itself first
+    @Test
+    public void immortality_whenDisconnected_schedulesReconnect() {
+        DexCollectionType.setDexCollectionType(DexCollectionType.UiBased);
+        setNotificationAccess(true);
+        UiBasedCollector.immortality();
+        assertWithMessage("check scheduled").that(Inevitable.waiting("companion-reconnect")).isTrue();
+        assertWithMessage("not attempted yet").that(enabledSetting(RECONNECT_TRIGGER))
+                .isEqualTo(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT);
+        Inevitable.kill("companion-reconnect");
     }
 
 }

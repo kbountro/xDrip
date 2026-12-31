@@ -417,7 +417,14 @@
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
-        </service> <!-- below fixes regression bugs with google play services where it crashes if play is not installed on a device -->
+        </service>
+        <!-- never started, UiBasedCollector enables and disables this to make the system reconnect it to notifications -->
+        <activity-alias
+            android:name=".NotificationReconnectTrigger"
+            android:enabled="false"
+            android:exported="false"
+            android:targetActivity=".Home" />
+        <!-- below fixes regression bugs with google play services where it crashes if play is not installed on a device -->
         <receiver
             android:name="com.google.android.gms.measurement.AppMeasurementReceiver"
             android:enabled="true"
