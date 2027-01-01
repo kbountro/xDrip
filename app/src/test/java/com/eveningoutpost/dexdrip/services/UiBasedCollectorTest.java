@@ -2,6 +2,8 @@ package com.eveningoutpost.dexdrip.services;
 
 import static com.google.common.truth.Truth.assertWithMessage;
 
+import android.app.Notification;
+import android.app.NotificationManager;
 import android.content.ComponentName;
 import android.content.pm.PackageManager;
 import android.provider.Settings;
@@ -19,6 +21,8 @@ import com.eveningoutpost.dexdrip.utils.DexCollectionType;
 import org.junit.Before;
 import org.junit.Test;
 import org.robolectric.RuntimeEnvironment;
+import org.robolectric.Shadows;
+import org.robolectric.shadows.ShadowNotificationManager;
 
 import lombok.val;
 
@@ -516,6 +520,60 @@ public class UiBasedCollectorTest extends RobolectricTestWithConfig {
         assertWithMessage("not attempted yet").that(enabledSetting(RECONNECT_TRIGGER))
                 .isEqualTo(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT);
         Inevitable.kill("companion-reconnect");
+    }
+
+    private static ShadowNotificationManager notifications() {
+        return Shadows.shadowOf(xdrip.getAppContext().getSystemService(NotificationManager.class));
+    }
+
+    private static Notification reconnectAlert() {
+        return notifications().getNotification(Constants.COMPANION_APP_DISCONNECTED_ID);
+    }
+
+    private static void attemptReconnect(final int times) {
+        for (int i = 0; i < times; i++) {
+            JoH.clearRatelimit("companion-reconnect");
+            UiBasedCollector.reconnect();
+        }
+    }
+
+    // after three failed attempts an alert is shown, which opens the notification access settings
+    @Test
+    public void reconnect_whenItKeepsFailing_showsAlert() {
+        DexCollectionType.setDexCollectionType(DexCollectionType.UiBased);
+        setNotificationAccess(true);
+
+        attemptReconnect(3);
+        assertWithMessage("no alert while still trying").that(reconnectAlert()).isNull();
+
+        attemptReconnect(1);
+        val alert = reconnectAlert();
+        assertWithMessage("alert after three failed attempts").that(alert).isNotNull();
+        assertWithMessage("tapping it").that(Shadows.shadowOf(alert.contentIntent).getSavedIntent().getAction())
+                .isEqualTo("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS");
+
+        xdrip.getAppContext().getSystemService(NotificationManager.class).cancelAll(); // dismissed by the user
+        attemptReconnect(3);
+        assertWithMessage("does not come straight back").that(reconnectAlert()).isNull();
+    }
+
+    // connecting removes the alert and the next time we are disconnected starts again from the beginning
+    @Test
+    public void onListenerConnected_removesAlertAndStartsAgain() {
+        DexCollectionType.setDexCollectionType(DexCollectionType.UiBased);
+        setNotificationAccess(true);
+        val ui = new UiBasedCollector();
+        attemptReconnect(4);
+        assertWithMessage("alert shown").that(reconnectAlert()).isNotNull();
+
+        ui.onListenerConnected();
+        assertWithMessage("removed when connected").that(reconnectAlert()).isNull();
+
+        ui.onListenerDisconnected();
+        attemptReconnect(3);
+        assertWithMessage("no alert while trying again").that(reconnectAlert()).isNull();
+        attemptReconnect(1);
+        assertWithMessage("alert shown again").that(reconnectAlert()).isNotNull();
     }
 
 }

@@ -2147,5 +2147,8 @@
     <string name="fixed_version">Fixed version:</string>
     <string name="click">Click</string>
     <string name="to_use_this_instead">to use this instead?</string>
+    <string name="companion_app_disconnected">Companion App disconnected</string>
+    <string name="companion_app_disconnected_fix">Tap here, then turn xDrip off and on again</string>
+    <string name="companion_app_disconnected_details">Android is no longer passing notifications to xDrip, so readings may be missing. Tap here, then turn xDrip off and on again.</string>
     <string name="the_transmitter_id_you_have_entered_is_incorrect">The transmitter ID or pairing code you have entered is incorrect and would not work.\n\nPlease double-check the details and try again.</string>
 </resources>

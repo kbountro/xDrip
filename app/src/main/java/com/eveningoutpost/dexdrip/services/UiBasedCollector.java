@@ -8,6 +8,7 @@ import static com.eveningoutpost.dexdrip.xdrip.gs;
 
 import android.app.Activity;
 import android.app.Notification;
+import android.app.PendingIntent;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -36,6 +37,7 @@ import com.eveningoutpost.dexdrip.models.Sensor;
 import com.eveningoutpost.dexdrip.models.UserError;
 import com.eveningoutpost.dexdrip.utilitymodels.Constants;
 import com.eveningoutpost.dexdrip.utilitymodels.Inevitable;
+import com.eveningoutpost.dexdrip.utilitymodels.NotificationChannels;
 import com.eveningoutpost.dexdrip.utilitymodels.PersistentStore;
 import com.eveningoutpost.dexdrip.utilitymodels.PumpStatus;
 import com.eveningoutpost.dexdrip.utilitymodels.Unitized;
@@ -61,6 +63,7 @@ public class UiBasedCollector extends NotificationListenerService {
     private static final String UI_BASED_STORE_LAST_VALUE = "UI_BASED_STORE_LAST_VALUE";
     private static final String UI_BASED_STORE_LAST_REPEAT = "UI_BASED_STORE_LAST_REPEAT";
     private static final String UI_BASED_STORE_LAST_TIME = "UI_BASED_STORE_LAST_TIME";
+    private static final String UI_BASED_STORE_RECONNECT_ATTEMPTS = "UI_BASED_STORE_RECONNECT_ATTEMPTS";
     private static final String COMPANION_APP_IOB_ENABLED_PREFERENCE_KEY = "fetch_iob_from_companion_app";
     private static final String ENABLED_NOTIFICATION_LISTENERS = "enabled_notification_listeners";
     private static final String ACTION_NOTIFICATION_LISTENER_SETTINGS = "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS";
@@ -80,11 +83,11 @@ public class UiBasedCollector extends NotificationListenerService {
     private static final long ONE_MINUTE_STALE_AFTER_GAP_MS = Constants.MINUTE_IN_MS * 3;
 
     private static final String RECONNECT_TASK = "companion-reconnect";
+    private static final String RECONNECT_ALERT = "companion-reconnect-alert";
     private static final String RECONNECT_TRIGGER = "com.eveningoutpost.dexdrip.NotificationReconnectTrigger"; // in manifest
     private static final int RECONNECT_QUICK_ATTEMPTS = 3;
     // whether the system has us connected right now, which having notification access does not guarantee
     private static volatile boolean connected = false;
-    private static volatile int reconnectAttempts = 0;
 
     @VisibleForTesting
     String lastPackage;
@@ -287,7 +290,9 @@ public class UiBasedCollector extends NotificationListenerService {
     @Override
     public void onListenerConnected() {
         connected = true;
-        reconnectAttempts = 0;
+        PersistentStore.setLongZeroIfSet(UI_BASED_STORE_RECONNECT_ATTEMPTS);
+        JoH.clearRatelimit(RECONNECT_ALERT);
+        JoH.cancelNotification(Constants.COMPANION_APP_DISCONNECTED_ID);
         UserError.Log.uel(TAG, "Connected to notifications");
     }
 
@@ -311,16 +316,27 @@ public class UiBasedCollector extends NotificationListenerService {
     }
 
     static void reconnect() {
+        // counted across restarts, as the system may well keep killing us while we are disconnected
+        val failed = PersistentStore.getLong(UI_BASED_STORE_RECONNECT_ATTEMPTS);
         // every few minutes at first, then only hourly after we have warned that it isn't working
-        if (needsReconnect() && JoH.ratelimit(RECONNECT_TASK, reconnectAttempts <= RECONNECT_QUICK_ATTEMPTS ? 240 : 3600)) {
-            reconnectAttempts++;
-            if (reconnectAttempts <= RECONNECT_QUICK_ATTEMPTS) {
-                UserError.Log.e(TAG, "Not connected to notifications, asking the system to reconnect us. Attempt: " + reconnectAttempts);
-            } else {
-                UserError.Log.wtf(TAG, "Still not connected to notifications. Please turn notification access for xDrip off and on again in the Android settings");
+        if (needsReconnect() && JoH.ratelimit(RECONNECT_TASK, failed <= RECONNECT_QUICK_ATTEMPTS ? 240 : 3600)) {
+            PersistentStore.incrementLong(UI_BASED_STORE_RECONNECT_ATTEMPTS);
+            UserError.Log.e(TAG, "Not connected to notifications, asking the system to reconnect us. Attempt: " + (failed + 1));
+            if (failed >= RECONNECT_QUICK_ATTEMPTS && JoH.pratelimit(RECONNECT_ALERT, 86400)) {
+                alertNotReconnecting();
             }
             triggerListenerCheck();
         }
+    }
+
+    // stays until we are connected again
+    private static void alertNotReconnecting() {
+        UserError.Log.wtf(TAG, "Still not connected to notifications. Please turn notification access for xDrip off and on again in the Android settings");
+        val intent = new Intent(ACTION_NOTIFICATION_LISTENER_SETTINGS).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        val pendingIntent = PendingIntent.getActivity(xdrip.getAppContext(), 0, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        JoH.showNotification(gs(R.string.companion_app_disconnected), gs(R.string.companion_app_disconnected_fix), pendingIntent,
+                Constants.COMPANION_APP_DISCONNECTED_ID, NotificationChannels.OTHER_ALERTS_CHANNEL, false, false, null, null,
+                gs(R.string.companion_app_disconnected_details), true);
     }
 
     // The system looks for listeners it should connect whenever a component of their package is enabled or disabled, so
